@@ -22,7 +22,7 @@ jobs:
       # embedder and fake HTTP client), so skip the heavy model/PDF deps
       # (sentence-transformers, torch, pymupdf, OCR).
       - name: Install test dependencies
-        run: pip install ruff==0.17.6 pytest numpy faiss-cpu rank-bm25 pydantic-settings cachetools httpx
+        run: pip install ruff==0.17.6 pytest~=9.2.0 numpy faiss-cpu rank-bm25 pydantic-settings cachetools httpx
       - name: Ruff
         run: ruff check .
       - name: Pytest
