@@ -86,3 +86,65 @@ def test_metadata_is_copied_not_shared():
     assert metadata == {"source": "a.pdf"}
     assert chunks[0].metadata == {"source": "a.pdf", "chunk_strategy": "paragraph"}
     assert chunks[0].metadata is not chunks[1].metadata
+
+
+def _assert_on_word_boundaries(paragraph: str, chunks) -> list[int]:
+    """Every chunk is a slice of the paragraph that starts and ends at word edges."""
+    positions = []
+    search_from = 0
+    for c in chunks:
+        pos = paragraph.find(c.text, search_from)
+        assert pos != -1, c.text
+        end = pos + len(c.text)
+        assert pos == 0 or paragraph[pos - 1].isspace(), c.text
+        assert end == len(paragraph) or paragraph[end].isspace(), c.text
+        positions.append(pos)
+        search_from = pos + 1
+    return positions
+
+
+def test_sliding_window_never_cuts_words():
+    words = [f"word{i}" for i in range(60)]  # unique words, no sentence punctuation
+    paragraph = " ".join(words)
+    chunk_size, overlap = 50, 10
+    chunks = chunk(paragraph, chunk_size=chunk_size, overlap=overlap)
+
+    assert len(chunks) > 1
+    assert all(c.metadata["chunk_strategy"] == "sliding_window" for c in chunks)
+    _assert_on_word_boundaries(paragraph, chunks)
+    for c in chunks:
+        assert set(c.text.split()) <= set(words)
+    # Every word appears in some chunk.
+    assert set(words) == {w for c in chunks for w in c.text.split()}
+
+
+def test_sliding_window_prefers_sentence_boundaries():
+    sentences = [f"Sentence {i} has a few short words." for i in range(12)]
+    paragraph = " ".join(sentences)
+    chunks = chunk(paragraph, chunk_size=80, overlap=20)
+
+    assert len(chunks) > 1
+    _assert_on_word_boundaries(paragraph, chunks)
+    for c in chunks:
+        assert c.text.startswith("Sentence ")
+        assert c.text.endswith(".")
+
+
+def test_sliding_window_sizes_stay_within_tolerance():
+    paragraph = " ".join(f"tok{i:03d}" for i in range(200))
+    chunk_size, overlap = 100, 20
+    chunks = chunk(paragraph, chunk_size=chunk_size, overlap=overlap)
+
+    tolerance = chunk_size // 5
+    for c in chunks[:-1]:
+        assert chunk_size - tolerance <= len(c.text) <= chunk_size
+    assert len(chunks[-1].text) <= chunk_size
+
+
+def test_sliding_window_keeps_overlap_between_neighbours():
+    paragraph = " ".join(f"w{i}" for i in range(80))
+    chunks = chunk(paragraph, chunk_size=60, overlap=15)
+
+    positions = _assert_on_word_boundaries(paragraph, chunks)
+    for (prev, prev_pos), next_pos in zip(zip(chunks, positions), positions[1:]):
+        assert prev_pos < next_pos < prev_pos + len(prev.text)
