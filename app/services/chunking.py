@@ -1,4 +1,12 @@
+import re
 from dataclasses import dataclass
+
+# Whitespace that follows sentence-ending punctuation, optionally after a closing quote/bracket.
+_SENTENCE_GAP = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"')\]]))\s+")
+_WHITESPACE_GAP = re.compile(r"\s+")
+
+# How far (as a fraction of chunk_size) a window edge may move to land on a boundary.
+_SNAP_TOLERANCE = 0.2
 
 
 @dataclass(slots=True)
@@ -7,6 +15,57 @@ class TextChunk:
     doc_id: str
     text: str
     metadata: dict
+
+
+def _closest(positions: list[int], target: int, lo: int, hi: int) -> int | None:
+    best = None
+    for pos in positions:
+        if lo <= pos <= hi and (best is None or abs(pos - target) < abs(best - target)):
+            best = pos
+    return best
+
+
+def _snap(candidates: list[list[int]], target: int, lo: int, hi: int) -> int:
+    """Return the position closest to target in [lo, hi], trying each candidate list in order."""
+    for positions in candidates:
+        pos = _closest(positions, target, lo, hi)
+        if pos is not None:
+            return pos
+    return target
+
+
+def _sliding_windows(paragraph: str, chunk_size: int, overlap: int) -> list[str]:
+    """
+    Slide a window of about chunk_size characters over the paragraph.
+
+    Window edges snap to the nearest sentence boundary, falling back to whitespace,
+    within a tolerance of chunk_size; only unbroken text gets a hard character cut.
+    Every window except the last is between chunk_size - tolerance and chunk_size long.
+    """
+    tolerance = int(chunk_size * _SNAP_TOLERANCE)
+    sentence_gaps = [m.span() for m in _SENTENCE_GAP.finditer(paragraph)]
+    word_gaps = [m.span() for m in _WHITESPACE_GAP.finditer(paragraph)]
+    # A window ends where a gap starts and begins where a gap ends.
+    end_candidates = [[s for s, _ in sentence_gaps], [s for s, _ in word_gaps]]
+    start_candidates = [[e for _, e in sentence_gaps], [e for _, e in word_gaps]]
+
+    windows: list[str] = []
+    start = 0
+    while True:
+        if len(paragraph) - start <= chunk_size:
+            windows.append(paragraph[start:].strip())
+            break
+
+        target = start + chunk_size
+        end = _snap(end_candidates, target, max(start + 1, target - tolerance), target)
+        windows.append(paragraph[start:end].strip())
+
+        target = max(start + 1, end - overlap)
+        lo = max(start + 1, target - tolerance)
+        hi = max(lo, min(end, target + tolerance))
+        start = _snap(start_candidates, target, lo, hi)
+
+    return [w for w in windows if w]
 
 
 def semantic_like_chunk(
@@ -18,7 +77,8 @@ def semantic_like_chunk(
 ) -> list[TextChunk]:
     """
     Lightweight context-aware chunker.
-    Splits by paragraphs first, then applies a sliding window over long paragraphs.
+    Splits by paragraphs first, then applies a sliding window over long paragraphs,
+    cutting at sentence or word boundaries rather than mid-word.
     """
     paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
     chunks: list[TextChunk] = []
@@ -37,11 +97,7 @@ def semantic_like_chunk(
             index += 1
             continue
 
-        step = max(1, chunk_size - overlap)
-        for start in range(0, len(paragraph), step):
-            window = paragraph[start : start + chunk_size]
-            if not window:
-                continue
+        for window in _sliding_windows(paragraph, chunk_size, overlap):
             chunks.append(
                 TextChunk(
                     chunk_id=f"{doc_id}-{index}",
@@ -51,7 +107,5 @@ def semantic_like_chunk(
                 )
             )
             index += 1
-            if start + chunk_size >= len(paragraph):
-                break
 
     return chunks
