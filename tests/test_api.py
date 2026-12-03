@@ -48,25 +48,34 @@ class _HashEmbeddings:
         return self._embed(query)
 
 
-@pytest.fixture
-def client(monkeypatch):
-    """TestClient over a fresh pipeline that uses the stub embedder and no .env."""
-    settings = Settings(
+def _test_settings(index_dir: str = "") -> Settings:
+    return Settings(
         _env_file=None,
         embedding_model="stub",
         vector_dim=DIM,
         top_k=5,
+        index_dir=index_dir,
         llm_api_key="",
         openai_api_key="",
         groq_api_key="",
         pdf_ocr_enabled=False,
         pdf_ocr_images=False,
     )
-    monkeypatch.setattr(pipeline_module, "EmbeddingService", _HashEmbeddings)
+
+
+def _reset_app(monkeypatch, settings: Settings) -> None:
+    """Point the app at fresh settings and drop any loaded pipeline (a "restart")."""
     monkeypatch.setattr(main_module, "settings", settings)
     monkeypatch.setattr(main_module, "_pipeline", None)
     monkeypatch.setattr(main_module, "_pipeline_ready", False)
     monkeypatch.setattr(main_module, "_pipeline_error", None)
+
+
+@pytest.fixture
+def client(monkeypatch):
+    """TestClient over a fresh in-memory pipeline that uses the stub embedder and no .env."""
+    monkeypatch.setattr(pipeline_module, "EmbeddingService", _HashEmbeddings)
+    _reset_app(monkeypatch, _test_settings())
     with TestClient(main_module.app) as test_client:
         yield test_client
 
@@ -212,3 +221,48 @@ def test_ingest_pdf_rejects_non_pdf_upload(client):
     )
 
     assert resp.status_code == 400
+
+
+def test_index_survives_restart_when_index_dir_is_set(client, monkeypatch, tmp_path):
+    settings = _test_settings(index_dir=str(tmp_path / "index"))
+    _reset_app(monkeypatch, settings)
+    ingested = _ingest(client)
+
+    _reset_app(monkeypatch, settings)
+
+    body = client.get("/index/documents").json()
+    assert body["total_chunks"] == ingested["total_chunks_indexed"]
+    assert [d["doc_id"] for d in body["documents"]] == ["errors", "garden"]
+    hits = client.post(
+        "/query", json={"query": "disk quota error ERR_4021", "use_generation": False}
+    ).json()["retrieved_context"]
+    assert hits[0]["doc_id"] == "errors"
+
+
+def test_cleared_index_stays_cleared_after_restart(client, monkeypatch, tmp_path):
+    settings = _test_settings(index_dir=str(tmp_path / "index"))
+    _reset_app(monkeypatch, settings)
+    _ingest(client)
+    client.post("/index/clear")
+
+    _reset_app(monkeypatch, settings)
+
+    assert client.get("/index/documents").json() == {"total_chunks": 0, "documents": []}
+
+
+def test_corrupted_saved_index_is_ignored_with_a_warning(client, monkeypatch, tmp_path, caplog):
+    index_dir = tmp_path / "index"
+    settings = _test_settings(index_dir=str(index_dir))
+    _reset_app(monkeypatch, settings)
+    _ingest(client)
+    (index_dir / "manifest.json").write_text("{broken", encoding="utf-8")
+
+    _reset_app(monkeypatch, settings)
+
+    with caplog.at_level("WARNING", logger="app.services.pipeline"):
+        assert client.get("/index/documents").json() == {"total_chunks": 0, "documents": []}
+    assert "Ignoring saved index" in caplog.text
+    # The next ingest overwrites the bad files with a good index.
+    _ingest(client)
+    _reset_app(monkeypatch, settings)
+    assert client.get("/index/documents").json()["total_chunks"] > 0

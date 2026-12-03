@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from app.services.vector_store import ChunkRecord, FaissStore
+from app.services.vector_store import ChunkRecord, FaissStore, IndexLoadError
 
 DIM = 8
 
@@ -140,3 +140,87 @@ def test_clear_empties_store_and_allows_reuse():
     store.add(new_vectors, records("b", 2))
     assert store.total == 2
     assert store.search(new_vectors[1], top_k=1)[0][0].chunk_id == "b-1"
+
+
+MODEL = "test-model"
+
+
+def test_save_then_load_restores_records_and_search(tmp_path):
+    store, vectors = store_with({"a": 3, "b": 2})
+    store.records[0].metadata = {"file_name": "a.pdf", "page": 1}
+    store.save(tmp_path, embedding_model=MODEL)
+
+    loaded = FaissStore(DIM)
+    assert loaded.load(tmp_path, embedding_model=MODEL) is True
+
+    assert loaded.total == 5
+    assert [r.chunk_id for r in loaded.records] == [r.chunk_id for r in store.records]
+    assert loaded.records[0].metadata == {"file_name": "a.pdf", "page": 1}
+    top, _ = loaded.search(vectors[3], top_k=1)[0]
+    assert top.chunk_id == "b-0"
+
+
+def test_save_and_load_empty_store(tmp_path):
+    FaissStore(DIM).save(tmp_path, embedding_model=MODEL)
+
+    loaded, _ = store_with({"x": 2})
+    assert loaded.load(tmp_path, embedding_model=MODEL) is True
+    assert loaded.total == 0
+    assert loaded.records == []
+
+
+def test_load_from_missing_directory_returns_false(tmp_path):
+    store, _ = store_with({"a": 2})
+
+    assert store.load(tmp_path / "nope", embedding_model=MODEL) is False
+    assert store.total == 2
+
+
+def test_load_rejects_different_embedding_model(tmp_path):
+    saved, _ = store_with({"a": 2})
+    saved.save(tmp_path, embedding_model=MODEL)
+
+    store = FaissStore(DIM)
+    with pytest.raises(IndexLoadError, match="embedding_model"):
+        store.load(tmp_path, embedding_model="other-model")
+    assert store.total == 0
+
+
+def test_load_rejects_different_vector_dim(tmp_path):
+    saved, _ = store_with({"a": 2})
+    saved.save(tmp_path, embedding_model=MODEL)
+
+    with pytest.raises(IndexLoadError, match="vector_dim"):
+        FaissStore(DIM * 2).load(tmp_path, embedding_model=MODEL)
+
+
+@pytest.mark.parametrize(
+    ("victim", "content"),
+    [
+        ("manifest.json", b"not valid at all"),
+        ("manifest.json", b"[1, 2]"),
+        ("records.json", b"not valid at all"),
+        ("records.json", b'["a", "b"]'),
+        ("vectors.npy", b"not valid at all"),
+    ],
+)
+def test_load_rejects_corrupted_files_and_keeps_store_untouched(tmp_path, victim, content):
+    saved, _ = store_with({"a": 2})
+    saved.save(tmp_path, embedding_model=MODEL)
+    (tmp_path / victim).write_bytes(content)
+
+    store, _ = store_with({"keep": 1})
+    with pytest.raises(IndexLoadError):
+        store.load(tmp_path, embedding_model=MODEL)
+    assert [r.chunk_id for r in store.records] == ["keep-0"]
+
+
+def test_load_rejects_count_mismatch(tmp_path):
+    saved, _ = store_with({"a": 3})
+    saved.save(tmp_path, embedding_model=MODEL)
+    smaller, _ = store_with({"a": 2})
+    smaller.save(tmp_path / "other", embedding_model=MODEL)
+    (tmp_path / "records.json").write_bytes((tmp_path / "other" / "records.json").read_bytes())
+
+    with pytest.raises(IndexLoadError, match="3 chunks"):
+        FaissStore(DIM).load(tmp_path, embedding_model=MODEL)
