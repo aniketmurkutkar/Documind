@@ -86,6 +86,31 @@ Notes on reading the numbers:
 - Retrieval is scored by exact evidence text, so a chunk that paraphrases the evidence doesn't count. Recall here is a lower bound.
 - Inspect runs samples concurrently while embedding blocks the event loop, so per-sample durations are not latency measurements.
 
+## Results
+
+### Retrieval baseline (December 2026)
+
+Default configuration: `BAAI/bge-m3`, hybrid `alpha` 0.7, 1,200-character chunks with 150 overlap, no OCR. The PDF becomes 194 chunks. Indexing takes about 3 minutes on a laptop CPU; scoring the 21 answerable questions takes seconds.
+
+| Type | Questions | Recall@5 | Recall@20 |
+|---|---|---|---|
+| `keyword` | 7 | 5/7 | 7/7 |
+| `definition` | 2 | 1/2 | 2/2 |
+| `paraphrase` | 7 | 6/7 | 7/7 |
+| `list` | 2 | 2/2 | 2/2 |
+| `multi-hop` | 1 | 1/1 | 1/1 |
+| `figure` | 2 | 0/2 | 0/2 |
+| **All** | **21** | **15/21 (0.71 ± 0.10)** | **19/21 (0.90 ± 0.07)** |
+| MRR | | 0.64 | 0.67 |
+
+What the misses show:
+
+- **Every non-figure miss is ranked 6th to 20th.** Each answer is retrieved but ranked too low (`kw-tevv`, `kw-pl-116-283`, `def-risk`, `para-cross-cutting`), so reranking the top 20 could lift recall@5 to as much as 19/21 (#14).
+- **Common terms defeat BM25 on definition questions.** "TEVV" and "risk" occur on most pages, so the chunk that defines them gets no keyword advantage. On BM25 alone it ranks 19th at best for TEVV and 32nd for risk.
+- **Chunks cross section boundaries.** Extraction collapses each page to one paragraph, so 140 of the 194 chunks are fixed windows that mix headings, prose and table rows. In `para-cross-cutting` the answer sentence ends a chunk that is mostly an unrelated table row.
+- **Figures need OCR.** As expected, both `figure` questions fail on the text layer alone.
+- **One question is mislabelled.** `kw-pl-116-283` asks "Which law directed NIST…" without the identifier, so it behaves as a paraphrase question.
+
 ## Smoke test
 
 `hello_eval.py` runs retrieval on a three-document toy corpus to check the Inspect wiring:
