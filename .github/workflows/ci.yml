@@ -18,11 +18,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      # Unit tests touch chunking, FAISS, BM25 and the LLM cache (with a stub
-      # embedder and fake HTTP client), so skip the heavy model/PDF deps
-      # (sentence-transformers, torch, pymupdf, OCR).
+      # Tests cover chunking, FAISS, BM25, the LLM cache and the API routes
+      # (FastAPI TestClient, a stub embedder and a fake HTTP client), so skip
+      # the heavy model/OCR deps (sentence-transformers, torch, tesseract).
       - name: Install test dependencies
-        run: pip install ruff==0.17.6 pytest numpy faiss-cpu rank-bm25 pydantic-settings cachetools httpx
+        run: pip install ruff==0.17.6 pytest~=9.2.0 numpy faiss-cpu rank-bm25 pydantic-settings cachetools httpx fastapi python-multipart pymupdf
       - name: Ruff
         run: ruff check .
       - name: Pytest

@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     hybrid_alpha: float = 0.7
     chunk_size: int = 1200
     chunk_overlap: int = 150
+    # Where the FAISS vectors + chunk records are saved after ingest/clear and
+    # loaded from on startup. Relative paths are under the repo root; empty
+    # disables persistence (index lives in memory only).
+    index_dir: str = "data/index"
     prompt_cache_ttl_seconds: int = 900
     prompt_cache_max_size: int = 1000
     openai_api_key: str = ""
@@ -40,6 +44,13 @@ class Settings(BaseSettings):
 
     # Comma-separated origins for browser UI (React dev server, deployed SPA).
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
+
+    @property
+    def index_path(self) -> Path | None:
+        if not self.index_dir.strip():
+            return None
+        path = Path(self.index_dir.strip())
+        return path if path.is_absolute() else _REPO_ROOT / path
 
 
 @lru_cache(maxsize=1)

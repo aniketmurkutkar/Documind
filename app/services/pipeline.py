@@ -1,3 +1,4 @@
+import logging
 from collections import defaultdict
 
 from cachetools import TTLCache
@@ -8,7 +9,9 @@ from app.services.chunking import semantic_like_chunk
 from app.services.embeddings import EmbeddingService
 from app.services.llm import LLMService
 from app.services.retriever import HybridRetriever
-from app.services.vector_store import ChunkRecord, FaissStore
+from app.services.vector_store import ChunkRecord, FaissStore, IndexLoadError
+
+logger = logging.getLogger(__name__)
 
 
 class RagPipeline:
@@ -17,6 +20,7 @@ class RagPipeline:
         self.embeddings = EmbeddingService(settings.embedding_model)
         self.store = FaissStore(settings.vector_dim)
         self.retriever = HybridRetriever(self.store, alpha=settings.hybrid_alpha)
+        self._load_saved_index()
         api_key = (
             settings.llm_api_key
             or settings.openai_api_key
@@ -39,7 +43,7 @@ class RagPipeline:
 
     def ingest(self, documents) -> tuple[int, int, int]:
         doc_ids = {d.doc_id for d in documents}
-        self.store.remove_by_doc_ids(doc_ids)
+        removed = self.store.remove_by_doc_ids(doc_ids)
         self.retriever.rebuild_sparse_index()
 
         all_chunks = []
@@ -54,6 +58,8 @@ class RagPipeline:
             all_chunks.extend(chunks)
 
         if not all_chunks:
+            if removed:
+                self._save_index()
             return len(documents), 0, self.store.total
 
         vectors = self.embeddings.embed_texts([chunk.text for chunk in all_chunks])
@@ -68,11 +74,36 @@ class RagPipeline:
         ]
         self.store.add(vectors=vectors, records=records)
         self.retriever.rebuild_sparse_index()
+        self._save_index()
         return len(documents), len(records), self.store.total
 
     def clear_index(self) -> None:
         self.store.clear()
         self.retriever.rebuild_sparse_index()
+        self._save_index()
+
+    def _load_saved_index(self) -> None:
+        path = self.settings.index_path
+        if path is None:
+            return
+        try:
+            loaded = self.store.load(path, embedding_model=self.settings.embedding_model)
+        except IndexLoadError as exc:
+            logger.warning("Ignoring saved index in %s: %s", path, exc)
+            return
+        if loaded:
+            self.retriever.rebuild_sparse_index()
+            logger.info("Loaded %d chunks from %s", self.store.total, path)
+
+    def _save_index(self) -> None:
+        path = self.settings.index_path
+        if path is None:
+            return
+        try:
+            self.store.save(path, embedding_model=self.settings.embedding_model)
+        except OSError:
+            # The in-memory index is still correct; don't fail the request.
+            logger.warning("Could not save index to %s", path, exc_info=True)
 
     def list_indexed_documents(self) -> IndexDocumentsResponse:
         by_doc: dict[str, list[ChunkRecord]] = defaultdict(list)

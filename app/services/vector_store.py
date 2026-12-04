@@ -1,6 +1,19 @@
-from dataclasses import dataclass
+import json
+import os
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
+
+# Bump when the on-disk layout changes; older files are then ignored on load.
+INDEX_FORMAT_VERSION = 1
+_MANIFEST = "manifest.json"
+_VECTORS = "vectors.npy"
+_RECORDS = "records.json"
+
+
+class IndexLoadError(ValueError):
+    """Saved index files exist but are corrupted or don't match this config."""
 
 
 @dataclass(slots=True)
@@ -72,6 +85,72 @@ class FaissStore:
         q = np.asarray(query_vector, dtype=np.float32)
         return self._vectors[indices] @ q
 
+    def save(self, directory: str | Path, *, embedding_model: str) -> None:
+        """Write vectors, chunk records and a manifest under ``directory``.
+
+        Each file is written to a temp name and then swapped in, and the
+        manifest goes last, so a crash mid-save leaves files that load()
+        rejects instead of a silently half-written index.
+        """
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
+
+        with open(path / f"{_VECTORS}.tmp", "wb") as f:
+            np.save(f, self._vectors)
+        os.replace(path / f"{_VECTORS}.tmp", path / _VECTORS)
+
+        records = [asdict(r) for r in self.records]
+        _write_json(path / _RECORDS, records)
+        _write_json(
+            path / _MANIFEST,
+            {
+                "format_version": INDEX_FORMAT_VERSION,
+                "embedding_model": embedding_model,
+                "vector_dim": self.vector_dim,
+                "count": len(self.records),
+            },
+        )
+
+    def load(self, directory: str | Path, *, embedding_model: str) -> bool:
+        """Replace this store's contents with the index saved under ``directory``.
+
+        Returns False when nothing has been saved there yet. Raises
+        IndexLoadError (leaving the store untouched) when the files are
+        corrupted or were built with a different embedding model or dim.
+        """
+        path = Path(directory)
+        if not (path / _MANIFEST).exists():
+            return False
+        try:
+            manifest = json.loads((path / _MANIFEST).read_text(encoding="utf-8"))
+            vectors = np.load(path / _VECTORS, allow_pickle=False)
+            raw_records = json.loads((path / _RECORDS).read_text(encoding="utf-8"))
+            records = [ChunkRecord(**r) for r in raw_records]
+        except (OSError, ValueError, TypeError) as exc:
+            raise IndexLoadError(f"unreadable index files: {exc}") from exc
+        if not isinstance(manifest, dict):
+            raise IndexLoadError("manifest is not a JSON object")
+
+        expected = {
+            "format_version": INDEX_FORMAT_VERSION,
+            "embedding_model": embedding_model,
+            "vector_dim": self.vector_dim,
+        }
+        for key, want in expected.items():
+            if manifest.get(key) != want:
+                raise IndexLoadError(f"{key} is {manifest.get(key)!r}, expected {want!r}")
+        count = manifest.get("count")
+        if vectors.shape != (count, self.vector_dim) or len(records) != count:
+            raise IndexLoadError(
+                f"manifest says {count} chunks but found vectors {vectors.shape} "
+                f"and {len(records)} records"
+            )
+
+        self.clear()
+        if count:
+            self.add(vectors.astype(np.float32, copy=False), records)
+        return True
+
     @property
     def total(self) -> int:
         return self.index.ntotal
@@ -81,3 +160,9 @@ class FaissStore:
         import faiss
 
         return faiss.IndexFlatIP(self.vector_dim)
+
+
+def _write_json(path: Path, data) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
+    os.replace(tmp, path)

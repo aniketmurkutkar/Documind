@@ -18,6 +18,9 @@ web/.env.local
 web/node_modules/
 web/dist/
 
+# Saved FAISS index (INDEX_DIR)
+data/
+
 # OS / editor
 .DS_Store
 Thumbs.db
