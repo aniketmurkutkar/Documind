@@ -44,6 +44,9 @@ EVAL_DIR = Path(__file__).resolve().parent
 PDF_PATH = EVAL_DIR / "data" / "NIST.AI.100-1.pdf"
 DATASET_PATH = EVAL_DIR / "dataset.jsonl"
 DOC_ID = "nist-ai-100-1"
+# Pinned so results don't depend on .env or the app's defaults.
+EMBEDDING_MODEL = "BAAI/bge-m3"
+VECTOR_DIM = 1024
 
 
 def _normalize(text: str) -> str:
@@ -74,7 +77,13 @@ def _pipeline(ocr: bool) -> RagPipeline:
         raise FileNotFoundError(f"{PDF_PATH} is missing: run `sh eval/fetch_pdf.sh` first")
     # In-memory index: never load or overwrite the app's saved index.
     settings = get_settings().model_copy(
-        update={"index_dir": "", "pdf_ocr_enabled": ocr, "pdf_ocr_images": ocr}
+        update={
+            "index_dir": "",
+            "embedding_model": EMBEDDING_MODEL,
+            "vector_dim": VECTOR_DIM,
+            "pdf_ocr_enabled": ocr,
+            "pdf_ocr_images": ocr,
+        }
     )
     extracted = extract_pdf_bytes(PDF_PATH.read_bytes(), PDF_PATH.name, settings)
     pipeline = RagPipeline(settings)

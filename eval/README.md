@@ -52,7 +52,7 @@ This runs DocuMind's own PDF extraction, so it also catches extraction changes t
 
 ## Running the evaluation
 
-`nist_eval.py` defines two Inspect tasks over one in-memory index of the PDF. It never touches the app's saved index.
+`nist_eval.py` defines two Inspect tasks over one in-memory index of the PDF. It never touches the app's saved index, and it always embeds with `BAAI/bge-m3` (1024 dimensions) whatever `.env` says, so results are comparable between runs.
 
 | Task | Question it answers | Model calls |
 |---|---|---|
