@@ -4,6 +4,7 @@ __pycache__/
 .git/
 .env
 .env.local
+data/
 web/
 *.md
 .pytest_cache/
