@@ -3,6 +3,21 @@ import hashlib
 import httpx
 from cachetools import TTLCache
 
+# Shared with eval/nist_eval.py so the evaluation measures the prompt the app sends.
+SYSTEM_PROMPT = (
+    "You answer questions using only the provided context. "
+    "If the answer is not in the context, say you do not have enough information."
+)
+
+
+def build_prompt(query: str, context: str) -> str:
+    return (
+        "You are an assistant for technical document QA.\n"
+        "Answer only from the provided context. If context is insufficient, say so.\n\n"
+        f"Question: {query}\n\n"
+        f"Context:\n{context}\n"
+    )
+
 
 class LLMService:
     def __init__(
@@ -55,12 +70,7 @@ class LLMService:
             )
             return fallback, False, route
 
-        prompt = (
-            "You are an assistant for technical document QA.\n"
-            "Answer only from the provided context. If context is insufficient, say so.\n\n"
-            f"Question: {query}\n\n"
-            f"Context:\n{context}\n"
-        )
+        prompt = build_prompt(query, context)
 
         headers = {"Authorization": f"Bearer {self.api_key}"}
 
@@ -71,13 +81,7 @@ class LLMService:
             payload = {
                 "model": self.model,
                 "messages": [
-                    {
-                        "role": "system",
-                        "content": (
-                            "You answer questions using only the provided context. "
-                            "If the answer is not in the context, say you do not have enough information."
-                        ),
-                    },
+                    {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": 0.2,
