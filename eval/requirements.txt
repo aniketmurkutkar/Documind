@@ -1,0 +1,4 @@
+# Evaluation tooling: pip install -r eval/requirements.txt
+-r ../requirements.txt
+inspect_ai==0.3.294
+groq~=1.7.0

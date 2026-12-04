@@ -50,6 +50,42 @@ PYTHONPATH=$PWD python eval/check_dataset.py --ocr   # also OCR images (needs Te
 
 This runs DocuMind's own PDF extraction, so it also catches extraction changes that would hide evidence from retrieval. `tests/test_eval_dataset.py` checks the file's structure in CI.
 
+## Running the evaluation
+
+`nist_eval.py` defines two Inspect tasks over one in-memory index of the PDF. It never touches the app's saved index.
+
+| Task | Question it answers | Model calls |
+|---|---|---|
+| `nist_retrieval` | Is each answerable question's evidence in the top-k chunks? Reports recall@k, MRR and recall per question type. | None |
+| `nist_answers` | Using DocuMind's own system and user prompts (`app/services/llm.py`), is the answer right? A grader model compares it with the reference answer (correct / partially correct / incorrect), with accuracy per question type. | Answerer + grader |
+
+Setup (Linux or WSL, from the repo root):
+
+```bash
+pip install -r eval/requirements.txt
+sh eval/fetch_pdf.sh
+```
+
+Retrieval: free, deterministic, no API key needed. The first run downloads the `BAAI/bge-m3` embedding model (about 2 GB).
+
+```bash
+PYTHONPATH=$PWD inspect eval eval/nist_eval.py@nist_retrieval --model mockllm/model
+```
+
+Answers: put `GROQ_API_KEY=...` in `.env`, which is gitignored and which Inspect reads automatically. The answering model is `--model`; the grader defaults to the same model unless you give it a separate role:
+
+```bash
+PYTHONPATH=$PWD inspect eval eval/nist_eval.py@nist_answers \
+    --model groq/openai/gpt-oss-20b --model-role grader=groq/openai/gpt-oss-120b
+```
+
+Options: `-T top_k=8` changes how many chunks are retrieved, and `-T ocr=true` OCRs page images (needs Tesseract), which is the only way the two `figure` questions can pass. Browse results with `inspect view`.
+
+Notes on reading the numbers:
+
+- Retrieval is scored by exact evidence text, so a chunk that paraphrases the evidence doesn't count. Recall here is a lower bound.
+- Inspect runs samples concurrently while embedding blocks the event loop, so per-sample durations are not latency measurements.
+
 ## Smoke test
 
 `hello_eval.py` runs retrieval on a three-document toy corpus to check the Inspect wiring:

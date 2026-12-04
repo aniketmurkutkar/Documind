@@ -67,7 +67,8 @@ SAMPLES = [
 
 @lru_cache(maxsize=1)
 def _pipeline() -> RagPipeline:
-    pipeline = RagPipeline(get_settings())
+    # In-memory index: never load or overwrite the app's saved index.
+    pipeline = RagPipeline(get_settings().model_copy(update={"index_dir": ""}))
     pipeline.ingest(CORPUS)
     return pipeline
 
