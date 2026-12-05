@@ -57,7 +57,9 @@ class LLMService:
 
         prompt = (
             "You are an assistant for technical document QA.\n"
-            "Answer only from the provided context. If context is insufficient, say so.\n\n"
+            "Answer only from the provided context. If context is insufficient, say so.\n"
+            "Each context source starts with a number in brackets, like [1]. Cite the "
+            "sources you use inline with those numbers, e.g. [1] or [2][3].\n\n"
             f"Question: {query}\n\n"
             f"Context:\n{context}\n"
         )
@@ -75,7 +77,8 @@ class LLMService:
                         "role": "system",
                         "content": (
                             "You answer questions using only the provided context. "
-                            "If the answer is not in the context, say you do not have enough information."
+                            "If the answer is not in the context, say you do not have enough information. "
+                            "Cite sources by their bracketed numbers, e.g. [1]."
                         ),
                     },
                     {"role": "user", "content": prompt},

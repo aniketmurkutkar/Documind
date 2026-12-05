@@ -56,6 +56,9 @@ class RetrievedChunk(BaseModel):
     score: float
     text: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+    citation: int = Field(..., description="1-based number the answer cites this chunk by, as [n].")
+    doc_name: str = Field(..., description="Original filename when known, else doc_id.")
+    page: int | None = Field(default=None, description="1-based PDF page the chunk came from.")
 
 
 class QueryResponse(BaseModel):
