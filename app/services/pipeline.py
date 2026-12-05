@@ -143,8 +143,14 @@ class RagPipeline:
 
         contexts = []
         retrieved = []
-        for record, score in hits:
-            contexts.append(record.text)
+        for n, (record, score) in enumerate(hits, start=1):
+            md = record.metadata or {}
+            fn = md.get("file_name")
+            doc_name = fn if isinstance(fn, str) and fn else record.doc_id
+            pg = md.get("page")
+            page = pg if isinstance(pg, int) else None
+            label = f"[{n}] {doc_name}" + (f", page {page}" if page is not None else "")
+            contexts.append(f"{label}\n{record.text}")
             retrieved.append(
                 RetrievedChunk(
                     chunk_id=record.chunk_id,
@@ -152,6 +158,9 @@ class RagPipeline:
                     score=score,
                     text=record.text,
                     metadata=record.metadata,
+                    citation=n,
+                    doc_name=doc_name,
+                    page=page,
                 )
             )
 

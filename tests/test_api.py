@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_module
+import app.services.llm as llm_module
 import app.services.pipeline as pipeline_module
 from app.config import Settings
 
@@ -266,3 +267,77 @@ def test_corrupted_saved_index_is_ignored_with_a_warning(client, monkeypatch, tm
     _ingest(client)
     _reset_app(monkeypatch, settings)
     assert client.get("/index/documents").json()["total_chunks"] > 0
+
+
+def test_query_numbers_retrieved_chunks_for_citation(client):
+    _ingest(client)
+
+    body = client.post(
+        "/query", json={"query": "disk quota error ERR_4021", "use_generation": False}
+    ).json()
+
+    hits = body["retrieved_context"]
+    assert [h["citation"] for h in hits] == list(range(1, len(hits) + 1))
+    assert hits[0]["doc_name"] == "errors"
+    assert hits[0]["page"] is None
+    assert body["answer"].startswith("[1] errors\n")
+
+
+def test_pdf_chunks_carry_file_name_and_page(client):
+    doc = fitz.open()
+    try:
+        for text in ("Cover page about the quarterly report.", "Invoice INV-7731 was paid by wire."):
+            doc.new_page().insert_text((72, 72), text)
+        pdf = doc.tobytes()
+    finally:
+        doc.close()
+    client.post("/ingest/pdf", files={"file": ("report.pdf", pdf, "application/pdf")})
+
+    body = client.post(
+        "/query", json={"query": "INV-7731 wire", "use_generation": False, "top_k": 1}
+    ).json()
+
+    top = body["retrieved_context"][0]
+    assert "INV-7731" in top["text"]
+    assert top["doc_name"] == "report.pdf"
+    assert top["page"] == 2
+    assert body["answer"].startswith("[1] report.pdf, page 2\n")
+
+
+def test_generation_prompt_numbers_sources_and_asks_for_citations(client, monkeypatch):
+    calls = []
+
+    class _FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Disk quota ran out [1]."}}]}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def post(self, url, headers=None, json=None):
+            calls.append(json)
+            return _FakeResponse()
+
+    monkeypatch.setattr(llm_module.httpx, "AsyncClient", _FakeAsyncClient)
+    _ingest(client)
+
+    resp = client.post(
+        "/query",
+        json={"query": "disk quota error ERR_4021", "top_k": 1},
+        headers={"X-LLM-Api-Key": "sk-test"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["answer"] == "Disk quota ran out [1]."
+    prompt = calls[0]["messages"][1]["content"]
+    assert "[1] errors\nError ERR_4021" in prompt
+    assert "Cite the sources you use" in prompt

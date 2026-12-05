@@ -148,3 +148,29 @@ def test_sliding_window_keeps_overlap_between_neighbours():
     positions = _assert_on_word_boundaries(paragraph, chunks)
     for (prev, prev_pos), next_pos in zip(zip(chunks, positions), positions[1:]):
         assert prev_pos < next_pos < prev_pos + len(prev.text)
+
+
+def test_page_markers_tag_following_chunks_and_are_not_chunks():
+    text = "intro\n\n## Page 1\n\nfirst page text\n\n## Page 2\n\nsecond page text"
+    chunks = chunk(text)
+
+    assert [c.text for c in chunks] == ["intro", "first page text", "second page text"]
+    assert "page" not in chunks[0].metadata
+    assert chunks[1].metadata["page"] == 1
+    assert chunks[2].metadata["page"] == 2
+
+
+def test_page_marker_applies_to_sliding_window_chunks():
+    long_paragraph = " ".join(["word"] * 40)
+    chunks = chunk(f"## Page 7\n\n{long_paragraph}")
+
+    assert len(chunks) > 1
+    assert all(c.metadata["page"] == 7 for c in chunks)
+    assert all(c.metadata["chunk_strategy"] == "sliding_window" for c in chunks)
+
+
+def test_page_like_text_inside_a_paragraph_is_kept():
+    chunks = chunk("See ## Page 3 for details.")
+
+    assert [c.text for c in chunks] == ["See ## Page 3 for details."]
+    assert "page" not in chunks[0].metadata

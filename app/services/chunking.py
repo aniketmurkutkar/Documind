@@ -4,6 +4,8 @@ from dataclasses import dataclass
 # Whitespace that follows sentence-ending punctuation, optionally after a closing quote/bracket.
 _SENTENCE_GAP = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"')\]]))\s+")
 _WHITESPACE_GAP = re.compile(r"\s+")
+# Page header written by PDF extraction ("## Page 3"); later chunks belong to that page.
+_PAGE_MARKER = re.compile(r"## Page (\d+)")
 
 # How far (as a fraction of chunk_size) a window edge may move to land on a boundary.
 _SNAP_TOLERANCE = 0.2
@@ -79,19 +81,29 @@ def semantic_like_chunk(
     Lightweight context-aware chunker.
     Splits by paragraphs first, then applies a sliding window over long paragraphs,
     cutting at sentence or word boundaries rather than mid-word.
+
+    A paragraph that is only a "## Page N" header (as written by PDF extraction) is not
+    a chunk itself: it sets metadata["page"] = N on the chunks that follow it.
     """
     paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
     chunks: list[TextChunk] = []
     index = 0
+    page: int | None = None
 
     for paragraph in paragraphs:
+        marker = _PAGE_MARKER.fullmatch(paragraph)
+        if marker:
+            page = int(marker.group(1))
+            continue
+        base = metadata if page is None else {**metadata, "page": page}
+
         if len(paragraph) <= chunk_size:
             chunks.append(
                 TextChunk(
                     chunk_id=f"{doc_id}-{index}",
                     doc_id=doc_id,
                     text=paragraph,
-                    metadata={**metadata, "chunk_strategy": "paragraph"},
+                    metadata={**base, "chunk_strategy": "paragraph"},
                 )
             )
             index += 1
@@ -103,7 +115,7 @@ def semantic_like_chunk(
                     chunk_id=f"{doc_id}-{index}",
                     doc_id=doc_id,
                     text=window,
-                    metadata={**metadata, "chunk_strategy": "sliding_window"},
+                    metadata={**base, "chunk_strategy": "sliding_window"},
                 )
             )
             index += 1
