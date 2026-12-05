@@ -55,6 +55,11 @@ export type RetrievedChunk = {
   score: number
   text: string
   metadata: Record<string, unknown>
+  /** 1-based number the answer cites this chunk by, as [n]. */
+  citation: number
+  /** Original filename when known, else doc_id. */
+  doc_name: string
+  page: number | null
 }
 
 export type QueryResult = {

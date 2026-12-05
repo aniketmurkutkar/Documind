@@ -437,3 +437,20 @@
   opacity: 0.75;
   font-size: 0.78rem;
 }
+
+.cited {
+  margin-top: 0.75rem;
+}
+
+.cited-list {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+.cite-num {
+  font-family: ui-monospace, monospace;
+  color: var(--muted);
+}

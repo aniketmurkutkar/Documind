@@ -11,8 +11,20 @@ import {
   type IndexDocumentsResponse,
   type IngestPdfResult,
   type QueryResult,
+  type RetrievedChunk,
 } from './api'
 import './App.css'
+
+/** Retrieved chunks the answer cites as [n], in citation order. */
+function citedSources(result: QueryResult): RetrievedChunk[] {
+  const cited = new Set<number>()
+  for (const m of result.answer.matchAll(/\[(\d+)\]/g)) cited.add(Number(m[1]))
+  return result.retrieved_context.filter((c) => cited.has(c.citation))
+}
+
+function sourceLabel(c: RetrievedChunk): string {
+  return c.page != null ? `${c.doc_name} · page ${c.page}` : c.doc_name
+}
 
 const SK = {
   llmKey: 'documind_llm_api_key',
@@ -169,6 +181,7 @@ export default function App() {
     }
   }
 
+  const cited = queryResult ? citedSources(queryResult) : []
   const devHint = import.meta.env.DEV ? `Proxy: ${apiUrl('/health')}` : null
 
   return (
@@ -402,6 +415,18 @@ export default function App() {
               {queryResult.cached && <span className="pill dim">cached</span>}
             </div>
             <div className="answer">{queryResult.answer}</div>
+            {cited.length > 0 && (
+              <div className="cited">
+                <p className="result-label">Sources</p>
+                <ol className="cited-list">
+                  {cited.map((c) => (
+                    <li key={c.chunk_id}>
+                      <span className="cite-num">[{c.citation}]</span> {sourceLabel(c)}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
             <button
               type="button"
               className="card-head sources-toggle"
@@ -415,7 +440,9 @@ export default function App() {
                 {queryResult.retrieved_context.map((c) => (
                   <li key={c.chunk_id}>
                     <div className="src-head">
-                      <code>{c.doc_id}</code>
+                      <code>
+                        [{c.citation}] {sourceLabel(c)}
+                      </code>
                       <span className="score">score {c.score.toFixed(3)}</span>
                     </div>
                     <pre className="src-text">{c.text}</pre>
