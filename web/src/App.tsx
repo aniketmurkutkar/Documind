@@ -412,6 +412,7 @@ export default function App() {
           <div className="answer-block">
             <div className="meta">
               <span className="pill dim">route: {queryResult.route}</span>
+              {queryResult.model && <span className="pill dim">model: {queryResult.model}</span>}
               {queryResult.cached && <span className="pill dim">cached</span>}
             </div>
             <div className="answer">{queryResult.answer}</div>

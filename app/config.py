@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     prompt_cache_max_size: int = 1000
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+    # Models for the fast / deep routes. Empty uses openai_model for that route.
+    fast_model: str = ""
+    deep_model: str = ""
 
     # Chat LLM: OpenAI by default; Groq uses GROQ_API_KEY + LLM_BASE_URL per Groq docs.
     llm_base_url: str = "https://api.openai.com/v1"

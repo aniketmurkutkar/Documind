@@ -79,8 +79,8 @@ def _byok_answer(pipeline: RagPipeline, api_key: str, model: str | None = None):
 
 
 def test_repeated_byok_query_is_served_from_cache(pipeline, fake_http):
-    first, first_cached, _ = _byok_answer(pipeline, "sk-user-a")
-    second, second_cached, _ = _byok_answer(pipeline, "sk-user-a")
+    first, first_cached, _, _ = _byok_answer(pipeline, "sk-user-a")
+    second, second_cached, _, _ = _byok_answer(pipeline, "sk-user-a")
 
     assert first_cached is False
     assert second_cached is True
@@ -90,7 +90,7 @@ def test_repeated_byok_query_is_served_from_cache(pipeline, fake_http):
 
 def test_cache_is_shared_across_api_keys(pipeline, fake_http):
     _byok_answer(pipeline, "sk-user-a")
-    _, cached, _ = _byok_answer(pipeline, "sk-user-b")
+    _, cached, _, _ = _byok_answer(pipeline, "sk-user-b")
 
     assert cached is True
     assert len(fake_http) == 1
@@ -98,7 +98,7 @@ def test_cache_is_shared_across_api_keys(pipeline, fake_http):
 
 def test_different_model_misses_cache(pipeline, fake_http):
     _byok_answer(pipeline, "sk-user-a", model="gpt-4o-mini")
-    _, cached, _ = _byok_answer(pipeline, "sk-user-a", model="gpt-4o")
+    _, cached, _, _ = _byok_answer(pipeline, "sk-user-a", model="gpt-4o")
 
     assert cached is False
     assert len(fake_http) == 2
@@ -134,7 +134,7 @@ def test_failed_llm_call_is_not_cached(pipeline, monkeypatch):
             return resp
 
     monkeypatch.setattr(llm_module.httpx, "AsyncClient", _ErrorClient)
-    _, cached, _ = _byok_answer(pipeline, "sk-user-a")
+    _, cached, _, _ = _byok_answer(pipeline, "sk-user-a")
 
     assert cached is False
     assert len(pipeline.llm_cache) == 0

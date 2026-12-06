@@ -151,7 +151,7 @@ async def query(
     x_llm_api_key: str | None = Header(default=None, alias="X-LLM-Api-Key"),
 ) -> QueryResponse:
     top_k = payload.top_k or settings.top_k
-    answer, cached, route, retrieved = await get_pipeline().query(
+    answer, cached, route, model, retrieved = await get_pipeline().query(
         query=payload.query,
         top_k=top_k,
         use_generation=payload.use_generation,
@@ -164,5 +164,6 @@ async def query(
         answer=answer,
         cached=cached,
         route=route,
+        model=model,
         retrieved_context=retrieved,
     )

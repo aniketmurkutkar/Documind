@@ -149,6 +149,7 @@ def test_query_retrieve_only_returns_matching_chunk(client):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["route"] == "retrieve-only"
+    assert body["model"] is None
     assert body["cached"] is False
     assert 1 <= len(body["retrieved_context"]) <= 2
     top = body["retrieved_context"][0]
@@ -338,6 +339,8 @@ def test_generation_prompt_numbers_sources_and_asks_for_citations(client, monkey
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["answer"] == "Disk quota ran out [1]."
+    assert resp.json()["route"] == "fast"
+    assert resp.json()["model"] == "gpt-4o-mini"
     prompt = calls[0]["messages"][1]["content"]
     assert "[1] errors\nError ERR_4021" in prompt
     assert "Cite the sources you use" in prompt

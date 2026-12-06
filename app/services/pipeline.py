@@ -33,7 +33,8 @@ class RagPipeline:
         )
         self.llm = LLMService(
             api_key=api_key,
-            model=settings.openai_model,
+            model=(settings.fast_model or settings.openai_model).strip(),
+            deep_model=(settings.deep_model or settings.openai_model).strip(),
             cache_ttl_seconds=settings.prompt_cache_ttl_seconds,
             cache_max_size=settings.prompt_cache_max_size,
             base_url=settings.llm_base_url,
@@ -166,7 +167,7 @@ class RagPipeline:
 
         joined_context = "\n\n---\n\n".join(contexts) if contexts else "No context retrieved."
         if not use_generation:
-            return joined_context, False, "retrieve-only", retrieved
+            return joined_context, False, "retrieve-only", None, retrieved
 
         llm = self._llm_for_request(
             client_api_key=client_api_key,
@@ -174,8 +175,8 @@ class RagPipeline:
             client_model=client_model,
             client_llm_route=client_llm_route,
         )
-        answer, cached, route = await llm.answer(query=query, context=joined_context)
-        return answer, cached, route, retrieved
+        answer, cached, route, model = await llm.answer(query=query, context=joined_context)
+        return answer, cached, route, model, retrieved
 
     def _llm_for_request(
         self,
@@ -188,11 +189,13 @@ class RagPipeline:
         key = (client_api_key or "").strip()
         if key:
             base = (client_base_url or self.settings.llm_base_url).strip()
-            model = (client_model or self.settings.openai_model).strip()
             route = (client_llm_route or self.settings.llm_route).strip()
+            # A model picked by the client answers both routes.
+            picked = (client_model or "").strip()
             return LLMService(
                 api_key=key,
-                model=model,
+                model=picked or self.llm.model,
+                deep_model=picked or self.llm.deep_model,
                 cache_ttl_seconds=self.settings.prompt_cache_ttl_seconds,
                 cache_max_size=self.settings.prompt_cache_max_size,
                 base_url=base,

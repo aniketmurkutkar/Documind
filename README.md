@@ -64,7 +64,7 @@ Interactive docs: **http://127.0.0.1:8000/docs**
 
 If no chat API key is configured (`LLM_API_KEY`, `OPENAI_API_KEY`, or `GROQ_API_KEY`), the API returns retrieval context fallback text.
 
-Responses include a simple `fast` / `deep` **route label** (placeholder for future model routing). Generated answers are cached in memory with a TTL (`PROMPT_CACHE_TTL_SECONDS`, `PROMPT_CACHE_MAX_SIZE`). The cache is shared across requests, including bring-your-own-key ones, and is keyed on base URL + model + route + query + retrieved context; the API key is never part of the key. Failed LLM calls are not cached.
+Each generated answer is routed **fast** or **deep** by question type: questions that ask to explain, compare, summarize or judge (`why`, `compare`, `difference`, `pros and cons`, ...), ask several questions at once, or run 30+ words go to `DEEP_MODEL`; single-fact lookups go to `FAST_MODEL`. Both default to `OPENAI_MODEL`, and a BYOK `llm_model` answers both routes. The response's `route` and `model` fields say which route was taken and which model answered (`model` is null for retrieve-only or fallback text). Generated answers are cached in memory with a TTL (`PROMPT_CACHE_TTL_SECONDS`, `PROMPT_CACHE_MAX_SIZE`). The cache is shared across requests, including bring-your-own-key ones, and is keyed on base URL + model + route + query + retrieved context; the API key is never part of the key. Failed LLM calls are not cached.
 
 The index (vectors + chunk records) is saved to `INDEX_DIR` (default `data/index/`) after every ingest or clear and loaded back when the API starts its pipeline (first request after a restart), so documents survive a restart. Files from a different `EMBEDDING_MODEL` / `VECTOR_DIM`, or corrupted ones, are skipped with a warning and the API starts with an empty index. Set `INDEX_DIR=` (empty) to keep the index in memory only. On hosts with an ephemeral filesystem, point `INDEX_DIR` at a persistent disk.
 
@@ -85,4 +85,3 @@ The index (vectors + chunk records) is saved to `INDEX_DIR` (default `data/index
 
 1. Reranker on top of hybrid retrieval.
 2. Tracing / eval.
-3. Real model routing from the `fast` / `deep` label.
