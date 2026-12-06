@@ -66,6 +66,8 @@ export type QueryResult = {
   answer: string
   cached: boolean
   route: string
+  /** Model that produced the answer; null for retrieve-only or fallback text. */
+  model?: string | null
   retrieved_context: RetrievedChunk[]
 }
 

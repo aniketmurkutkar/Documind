@@ -65,6 +65,10 @@ class QueryResponse(BaseModel):
     answer: str
     cached: bool = False
     route: str
+    model: str | None = Field(
+        default=None,
+        description="Model that produced the answer; null when no model answered.",
+    )
     retrieved_context: list[RetrievedChunk]
 
 

@@ -1,7 +1,57 @@
 import hashlib
+import re
 
 import httpx
 from cachetools import TTLCache
+
+# Words that mark a question as analytical (explain, compare, reason about)
+# rather than a lookup of a single fact; those go to the deep model.
+_DEEP_CUES = frozenset(
+    {
+        "why",
+        "explain",
+        "compare",
+        "comparison",
+        "contrast",
+        "difference",
+        "differences",
+        "differ",
+        "versus",
+        "vs",
+        "analyze",
+        "analyse",
+        "evaluate",
+        "summarize",
+        "summarise",
+        "summary",
+        "tradeoff",
+        "tradeoffs",
+        "pros",
+        "cons",
+        "implications",
+        "impact",
+        "relationship",
+        "recommend",
+        "should",
+    }
+)
+_DEEP_MIN_WORDS = 30
+
+
+def route_query(query: str) -> str:
+    """Label a query fast (single-fact lookup) or deep (needs reasoning).
+
+    Deep when the question asks to explain, compare, summarize or judge
+    something, asks several questions at once, or is long.
+    """
+    words = re.findall(r"[a-z]+", query.lower().replace("trade-off", "tradeoff"))
+    if any(w in _DEEP_CUES for w in words):
+        return "deep"
+    if query.count("?") > 1:
+        return "deep"
+    if len(words) >= _DEEP_MIN_WORDS:
+        return "deep"
+    return "fast"
 
 
 class LLMService:
@@ -14,9 +64,12 @@ class LLMService:
         base_url: str = "https://api.openai.com/v1",
         llm_route: str = "chat_completions",
         cache: TTLCache | None = None,
+        deep_model: str | None = None,
     ) -> None:
         self.api_key = api_key
+        # `model` answers fast queries; `deep_model` (default: same) answers deep ones.
         self.model = model
+        self.deep_model = deep_model or model
         self.base_url = base_url.rstrip("/")
         self.llm_route = (
             llm_route.strip().lower()
@@ -30,30 +83,30 @@ class LLMService:
             else TTLCache(maxsize=cache_max_size, ttl=cache_ttl_seconds)
         )
 
-    def _cache_key(self, query: str, context: str) -> str:
+    def _cache_key(self, query: str, context: str, model: str | None = None) -> str:
         # Never include the API key: answers are shared across keys for the same endpoint/model.
         raw = "||".join(
-            (self.base_url, self.model, self.llm_route, query, context)
+            (self.base_url, model or self.model, self.llm_route, query, context)
         ).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
-    def route_query(self, query: str) -> str:
-        """Return a fast/deep label from query length (placeholder for future model routing)."""
-        token_count = len(query.split())
-        return "fast" if token_count < 18 else "deep"
+    def model_for(self, route: str) -> str:
+        return self.deep_model if route == "deep" else self.model
 
-    async def answer(self, query: str, context: str) -> tuple[str, bool, str]:
-        route = self.route_query(query)
-        key = self._cache_key(query, context)
+    async def answer(self, query: str, context: str) -> tuple[str, bool, str, str | None]:
+        """Return (text, cached, route, model); model is None when no model answered."""
+        route = route_query(query)
+        model = self.model_for(route)
+        key = self._cache_key(query, context, model)
         if key in self.cache:
-            return self.cache[key], True, route
+            return self.cache[key], True, route, model
 
         if not self.api_key:
             fallback = (
                 "No LLM API key configured. Returning retrieved context only.\n\n"
                 f"Question: {query}\n\nContext:\n{context[:1200]}"
             )
-            return fallback, False, route
+            return fallback, False, route, None
 
         prompt = (
             "You are an assistant for technical document QA.\n"
@@ -67,11 +120,11 @@ class LLMService:
         headers = {"Authorization": f"Bearer {self.api_key}"}
 
         if self.llm_route == "responses":
-            payload = {"model": self.model, "input": prompt}
+            payload = {"model": model, "input": prompt}
             url = f"{self.base_url}/responses"
         else:
             payload = {
-                "model": self.model,
+                "model": model,
                 "messages": [
                     {
                         "role": "system",
@@ -104,7 +157,7 @@ class LLMService:
                 f"LLM request failed ({response.status_code}). "
                 f"{(detail or '')[:400]}"
             )
-            return msg, False, route
+            return msg, False, route, None
 
         data = response.json()
 
@@ -120,4 +173,4 @@ class LLMService:
         if not text:
             text = "Model returned an empty response."
         self.cache[key] = text
-        return text, False, route
+        return text, False, route, model
