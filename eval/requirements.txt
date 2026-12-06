@@ -1,4 +1,6 @@
 # Evaluation tooling: pip install -r eval/requirements.txt
 -r ../requirements.txt
 inspect_ai==0.3.294
+# Inspect's Groq provider uses both the groq and openai clients.
 groq~=1.7.0
+openai>=3.4.0
