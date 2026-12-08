@@ -76,8 +76,11 @@ Answers: put `GROQ_API_KEY=...` in `.env`, which is gitignored and which Inspect
 
 ```bash
 PYTHONPATH=$PWD inspect eval eval/nist_eval.py@nist_answers \
-    --model groq/openai/gpt-oss-20b --model-role grader=groq/openai/gpt-oss-120b
+    --model groq/openai/gpt-oss-20b --model-role grader=groq/openai/gpt-oss-120b \
+    --max-connections 1
 ```
+
+`--max-connections 1` keeps Groq's free tier (8,000 tokens per minute) from interrupting the run; if it is interrupted anyway, `inspect eval-retry <log file>` resumes it.
 
 Options: `-T top_k=8` changes how many chunks are retrieved, and `-T ocr=true` OCRs page images (needs Tesseract), which is the only way the two `figure` questions can pass. Browse results with `inspect view`.
 
