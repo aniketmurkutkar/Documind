@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from app.config import get_settings
 from app.schemas import (
@@ -166,4 +168,38 @@ async def query(
         route=route,
         model=model,
         retrieved_context=retrieved,
+    )
+
+
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@app.post("/query/stream")
+async def query_stream(
+    payload: QueryRequest,
+    x_llm_api_key: str | None = Header(default=None, alias="X-LLM-Api-Key"),
+) -> StreamingResponse:
+    """Server-sent events: `meta` (route, model, cached, retrieved_context),
+    then `delta` events with answer text as it is generated, then `done`."""
+    events = get_pipeline().query_stream(
+        query=payload.query,
+        top_k=payload.top_k or settings.top_k,
+        use_generation=payload.use_generation,
+        client_api_key=x_llm_api_key,
+        client_base_url=payload.llm_base_url,
+        client_model=payload.llm_model,
+        client_llm_route=payload.llm_route,
+    )
+
+    async def body():
+        async for event, data in events:
+            yield _sse(event, data)
+        yield _sse("done", {})
+
+    return StreamingResponse(
+        body(),
+        media_type="text/event-stream",
+        # Stop proxies (nginx, Render) from buffering the whole stream.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

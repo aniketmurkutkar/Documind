@@ -1,5 +1,7 @@
 import logging
 from collections import defaultdict
+from collections.abc import AsyncIterator
+from typing import Any
 
 from cachetools import TTLCache
 
@@ -139,6 +141,56 @@ class RagPipeline:
         client_model: str | None = None,
         client_llm_route: str | None = None,
     ):
+        joined_context, retrieved = self._retrieve(query, top_k)
+        if not use_generation:
+            return joined_context, False, "retrieve-only", None, retrieved
+
+        llm = self._llm_for_request(
+            client_api_key=client_api_key,
+            client_base_url=client_base_url,
+            client_model=client_model,
+            client_llm_route=client_llm_route,
+        )
+        answer, cached, route, model = await llm.answer(query=query, context=joined_context)
+        return answer, cached, route, model, retrieved
+
+    async def query_stream(
+        self,
+        query: str,
+        top_k: int,
+        use_generation: bool,
+        *,
+        client_api_key: str | None = None,
+        client_base_url: str | None = None,
+        client_model: str | None = None,
+        client_llm_route: str | None = None,
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        """Like query(), as a "meta" event (with retrieved_context) then "delta" text events."""
+        joined_context, retrieved = self._retrieve(query, top_k)
+        chunks = [r.model_dump() for r in retrieved]
+        if not use_generation:
+            yield "meta", {
+                "cached": False,
+                "route": "retrieve-only",
+                "model": None,
+                "retrieved_context": chunks,
+            }
+            yield "delta", {"text": joined_context}
+            return
+
+        llm = self._llm_for_request(
+            client_api_key=client_api_key,
+            client_base_url=client_base_url,
+            client_model=client_model,
+            client_llm_route=client_llm_route,
+        )
+        async for event, data in llm.answer_stream(query=query, context=joined_context):
+            if event == "meta":
+                data = {**data, "retrieved_context": chunks}
+            yield event, data
+
+    def _retrieve(self, query: str, top_k: int) -> tuple[str, list[RetrievedChunk]]:
+        """Return (numbered context for the prompt, retrieved chunks)."""
         q_vec = self.embeddings.embed_query(query)
         hits = self.retriever.hybrid_search(query=query, query_vector=q_vec, top_k=top_k)
 
@@ -166,17 +218,7 @@ class RagPipeline:
             )
 
         joined_context = "\n\n---\n\n".join(contexts) if contexts else "No context retrieved."
-        if not use_generation:
-            return joined_context, False, "retrieve-only", None, retrieved
-
-        llm = self._llm_for_request(
-            client_api_key=client_api_key,
-            client_base_url=client_base_url,
-            client_model=client_model,
-            client_llm_route=client_llm_route,
-        )
-        answer, cached, route, model = await llm.answer(query=query, context=joined_context)
-        return answer, cached, route, model, retrieved
+        return joined_context, retrieved
 
     def _llm_for_request(
         self,

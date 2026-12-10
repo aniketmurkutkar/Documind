@@ -158,3 +158,56 @@ export async function postQuery(
   }
   return JSON.parse(text) as QueryResult
 }
+
+export type QueryStreamMeta = Omit<QueryResult, 'answer'>
+
+/**
+ * POST /query/stream: `onMeta` fires once with route, model and retrieved
+ * chunks, then `onDelta` for each piece of answer text as it is generated.
+ * Resolves when the stream ends.
+ */
+export async function streamQuery(
+  body: Parameters<typeof postQuery>[0],
+  llmApiKey: string | null | undefined,
+  handlers: { onMeta: (meta: QueryStreamMeta) => void; onDelta: (text: string) => void },
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (llmApiKey?.trim()) headers['X-LLM-Api-Key'] = llmApiKey.trim()
+  const res = await fetch(apiUrl('/query/stream'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  })
+  if (!res.ok || !res.body) {
+    const text = await res.text()
+    let detail: unknown = text
+    try {
+      detail = JSON.parse(text).detail ?? text
+    } catch {
+      /* keep */
+    }
+    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+  }
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (value) buffer += value.replace(/\r\n/g, '\n')
+    let end: number
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const frame = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      let event = 'message'
+      let data = ''
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data += line.slice(5).trim()
+      }
+      if (event === 'meta') handlers.onMeta(JSON.parse(data) as QueryStreamMeta)
+      else if (event === 'delta') handlers.onDelta((JSON.parse(data) as { text: string }).text)
+      else if (event === 'done') return
+    }
+    if (done) return
+  }
+}
