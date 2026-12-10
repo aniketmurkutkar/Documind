@@ -61,6 +61,7 @@ Interactive docs: **http://127.0.0.1:8000/docs**
 - `POST /ingest` — JSON documents
 - `POST /ingest/pdf` — multipart PDF upload
 - `POST /query` — retrieve (+ optional generation)
+- `POST /query/stream` — same as `/query`, as server-sent events: `meta` (route, model, cached, retrieved chunks), then `delta` answer text as it is generated, then `done`
 
 If no chat API key is configured (`LLM_API_KEY`, `OPENAI_API_KEY`, or `GROQ_API_KEY`), the API returns retrieval context fallback text.
 

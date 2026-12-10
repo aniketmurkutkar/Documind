@@ -6,8 +6,8 @@ import {
   fetchIndexDocuments,
   getSessionApiBase,
   ingestPdf,
-  postQuery,
   setSessionApiBase,
+  streamQuery,
   type IndexDocumentsResponse,
   type IngestPdfResult,
   type QueryResult,
@@ -141,7 +141,7 @@ export default function App() {
     setQueryErr(null)
     setQueryResult(null)
     try {
-      const r = await postQuery(
+      await streamQuery(
         {
           query: question.trim(),
           top_k: topK,
@@ -151,8 +151,12 @@ export default function App() {
           llm_route: llmRoute,
         },
         llmKey.trim() || null,
+        {
+          onMeta: (meta) => setQueryResult({ ...meta, answer: '' }),
+          onDelta: (text) =>
+            setQueryResult((prev) => (prev ? { ...prev, answer: prev.answer + text } : prev)),
+        },
       )
-      setQueryResult(r)
     } catch (e) {
       setQueryErr(e instanceof Error ? e.message : 'Query failed')
     } finally {

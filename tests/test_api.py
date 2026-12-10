@@ -347,6 +347,87 @@ def test_generation_prompt_numbers_sources_and_asks_for_citations(client, monkey
     assert "Cite the sources you use" in prompt
 
 
+def _sse_events(body: str) -> list[tuple[str, dict]]:
+    events = []
+    for frame in body.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in frame.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def test_query_stream_retrieve_only_sends_meta_delta_done(client):
+    _ingest(client)
+
+    resp = client.post(
+        "/query/stream",
+        json={"query": "disk quota error ERR_4021", "use_generation": False, "top_k": 1},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    events = _sse_events(resp.text)
+    assert [kind for kind, _ in events] == ["meta", "delta", "done"]
+    meta = events[0][1]
+    assert (meta["route"], meta["model"], meta["cached"]) == ("retrieve-only", None, False)
+    assert meta["retrieved_context"][0]["doc_id"] == "errors"
+    assert meta["retrieved_context"][0]["citation"] == 1
+    assert events[1][1]["text"].startswith("[1] errors\n")
+
+
+def test_query_stream_streams_generated_tokens_then_serves_cache(client, monkeypatch):
+    calls = []
+
+    class _FakeStream:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def aiter_lines(self):
+            for piece in ("Disk quota", " ran out [1]."):
+                yield "data: " + json.dumps({"choices": [{"delta": {"content": piece}}]})
+            yield "data: [DONE]"
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        def stream(self, method, url, headers=None, json=None):
+            calls.append(json)
+            return _FakeStream()
+
+    monkeypatch.setattr(llm_module.httpx, "AsyncClient", _FakeAsyncClient)
+    _ingest(client)
+    request = {
+        "json": {"query": "disk quota error ERR_4021", "top_k": 1},
+        "headers": {"X-LLM-Api-Key": "sk-test"},
+    }
+
+    events = _sse_events(client.post("/query/stream", **request).text)
+
+    assert [kind for kind, _ in events] == ["meta", "delta", "delta", "done"]
+    assert events[0][1]["model"] == "gpt-4o-mini"
+    assert events[0][1]["cached"] is False
+    assert "".join(d["text"] for k, d in events if k == "delta") == "Disk quota ran out [1]."
+    assert calls[0]["stream"] is True
+
+    again = _sse_events(client.post("/query/stream", **request).text)
+    assert again[0][1]["cached"] is True
+    assert again[1] == ("delta", {"text": "Disk quota ran out [1]."})
+    assert len(calls) == 1
+    # The non-streaming endpoint shares the same answer cache.
+    assert client.post("/query", **request).json()["cached"] is True
+
+
 def _query_log_lines(caplog) -> list[dict]:
     return [json.loads(r.getMessage()) for r in caplog.records if r.name == "documind.request"]
 
