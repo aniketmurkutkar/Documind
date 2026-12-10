@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
@@ -18,12 +20,21 @@ from app.schemas import (
     IndexDocumentsResponse,
     QueryRequest,
     QueryResponse,
+    QueryTimings,
 )
 
 if TYPE_CHECKING:
     from app.services.pipeline import RagPipeline
 
 settings = get_settings()
+
+# One JSON line per /query request. Never log API keys, query text or document text.
+request_logger = logging.getLogger("documind.request")
+request_logger.setLevel(logging.INFO)
+if not request_logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    request_logger.addHandler(_handler)
 
 _pipeline: RagPipeline | None = None
 _pipeline_lock = Lock()
@@ -152,15 +163,48 @@ async def query(
     payload: QueryRequest,
     x_llm_api_key: str | None = Header(default=None, alias="X-LLM-Api-Key"),
 ) -> QueryResponse:
+    start = time.perf_counter()
     top_k = payload.top_k or settings.top_k
-    answer, cached, route, model, retrieved = await get_pipeline().query(
-        query=payload.query,
-        top_k=top_k,
-        use_generation=payload.use_generation,
-        client_api_key=x_llm_api_key,
-        client_base_url=payload.llm_base_url,
-        client_model=payload.llm_model,
-        client_llm_route=payload.llm_route,
+    log_fields = {
+        "event": "query",
+        "top_k": top_k,
+        "use_generation": payload.use_generation,
+        "byok": bool((x_llm_api_key or "").strip()),
+        "query_chars": len(payload.query),
+    }
+    try:
+        answer, cached, route, model, retrieved, stage_ms = await get_pipeline().query(
+            query=payload.query,
+            top_k=top_k,
+            use_generation=payload.use_generation,
+            client_api_key=x_llm_api_key,
+            client_base_url=payload.llm_base_url,
+            client_model=payload.llm_model,
+            client_llm_route=payload.llm_route,
+        )
+    except Exception as exc:
+        total_ms = round((time.perf_counter() - start) * 1000, 2)
+        request_logger.info(
+            json.dumps(
+                {**log_fields, "status": "error", "error": type(exc).__name__, "total_ms": total_ms}
+            )
+        )
+        raise
+    timings = QueryTimings(
+        **stage_ms, total_ms=round((time.perf_counter() - start) * 1000, 2)
+    )
+    request_logger.info(
+        json.dumps(
+            {
+                **log_fields,
+                "status": "ok",
+                "route": route,
+                "model": model,
+                "cached": cached,
+                "hits": len(retrieved),
+                **timings.model_dump(),
+            }
+        )
     )
     return QueryResponse(
         answer=answer,
@@ -168,6 +212,7 @@ async def query(
         route=route,
         model=model,
         retrieved_context=retrieved,
+        timings=timings,
     )
 
 
