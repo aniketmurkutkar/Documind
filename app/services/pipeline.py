@@ -1,4 +1,5 @@
 import logging
+import time
 from collections import defaultdict
 
 from cachetools import TTLCache
@@ -12,6 +13,10 @@ from app.services.retriever import HybridRetriever
 from app.services.vector_store import ChunkRecord, FaissStore, IndexLoadError
 
 logger = logging.getLogger(__name__)
+
+
+def _elapsed_ms(start: float) -> float:
+    return round((time.perf_counter() - start) * 1000, 2)
 
 
 class RagPipeline:
@@ -139,8 +144,13 @@ class RagPipeline:
         client_model: str | None = None,
         client_llm_route: str | None = None,
     ):
+        timings: dict[str, float | None] = {}
+        start = time.perf_counter()
         q_vec = self.embeddings.embed_query(query)
+        timings["embed_ms"] = _elapsed_ms(start)
+        start = time.perf_counter()
         hits = self.retriever.hybrid_search(query=query, query_vector=q_vec, top_k=top_k)
+        timings["retrieve_ms"] = _elapsed_ms(start)
 
         contexts = []
         retrieved = []
@@ -167,7 +177,8 @@ class RagPipeline:
 
         joined_context = "\n\n---\n\n".join(contexts) if contexts else "No context retrieved."
         if not use_generation:
-            return joined_context, False, "retrieve-only", None, retrieved
+            timings["generate_ms"] = None
+            return joined_context, False, "retrieve-only", None, retrieved, timings
 
         llm = self._llm_for_request(
             client_api_key=client_api_key,
@@ -175,8 +186,10 @@ class RagPipeline:
             client_model=client_model,
             client_llm_route=client_llm_route,
         )
+        start = time.perf_counter()
         answer, cached, route, model = await llm.answer(query=query, context=joined_context)
-        return answer, cached, route, model, retrieved
+        timings["generate_ms"] = _elapsed_ms(start)
+        return answer, cached, route, model, retrieved, timings
 
     def _llm_for_request(
         self,

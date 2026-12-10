@@ -69,6 +69,15 @@ export type QueryResult = {
   /** Model that produced the answer; null for retrieve-only or fallback text. */
   model?: string | null
   retrieved_context: RetrievedChunk[]
+  /** Per-stage latency in milliseconds; generate_ms is null when generation was skipped. */
+  timings?: QueryTimings
+}
+
+export type QueryTimings = {
+  embed_ms: number
+  retrieve_ms: number
+  generate_ms: number | null
+  total_ms: number
 }
 
 export type IndexedDocumentInfo = {

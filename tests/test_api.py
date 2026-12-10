@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 
 import fitz  # PyMuPDF
@@ -344,3 +345,87 @@ def test_generation_prompt_numbers_sources_and_asks_for_citations(client, monkey
     prompt = calls[0]["messages"][1]["content"]
     assert "[1] errors\nError ERR_4021" in prompt
     assert "Cite the sources you use" in prompt
+
+
+def _query_log_lines(caplog) -> list[dict]:
+    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "documind.request"]
+
+
+def test_query_reports_stage_timings_for_retrieve_only(client):
+    _ingest(client)
+
+    body = client.post(
+        "/query", json={"query": "disk quota error ERR_4021", "use_generation": False}
+    ).json()
+
+    timings = body["timings"]
+    assert set(timings) == {"embed_ms", "retrieve_ms", "generate_ms", "total_ms"}
+    assert timings["embed_ms"] >= 0
+    assert timings["retrieve_ms"] >= 0
+    assert timings["generate_ms"] is None
+    assert timings["total_ms"] >= timings["embed_ms"] + timings["retrieve_ms"]
+
+
+def test_query_logs_one_structured_line_without_secrets_or_text(client, monkeypatch, caplog):
+    class _FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Disk quota ran out [1]."}}]}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def post(self, url, headers=None, json=None):
+            return _FakeResponse()
+
+    monkeypatch.setattr(llm_module.httpx, "AsyncClient", _FakeAsyncClient)
+    _ingest(client)
+
+    with caplog.at_level("INFO", logger="documind.request"):
+        resp = client.post(
+            "/query",
+            json={"query": "disk quota error ERR_4021", "top_k": 1},
+            headers={"X-LLM-Api-Key": "sk-secret-key"},
+        )
+
+    assert resp.status_code == 200, resp.text
+    lines = _query_log_lines(caplog)
+    assert len(lines) == 1
+    line = lines[0]
+    assert line["event"] == "query"
+    assert line["status"] == "ok"
+    assert line["byok"] is True
+    assert line["route"] == "fast"
+    assert line["hits"] == 1
+    assert line["generate_ms"] is not None and line["generate_ms"] >= 0
+    assert line["total_ms"] == resp.json()["timings"]["total_ms"]
+    raw = caplog.text
+    assert "sk-secret-key" not in raw
+    assert "ERR_4021" not in raw  # neither query text nor document text
+    assert "disk quota" not in raw
+
+
+def test_query_failure_is_logged_with_error_status(client, monkeypatch, caplog):
+    _ingest(client)
+
+    def _boom(**kwargs):
+        raise RuntimeError("search exploded")
+
+    monkeypatch.setattr(main_module._pipeline.retriever, "hybrid_search", _boom)
+
+    with caplog.at_level("INFO", logger="documind.request"):
+        with pytest.raises(RuntimeError):
+            client.post("/query", json={"query": "anything at all", "use_generation": False})
+
+    lines = _query_log_lines(caplog)
+    assert len(lines) == 1
+    assert lines[0]["status"] == "error"
+    assert lines[0]["error"] == "RuntimeError"
