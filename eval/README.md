@@ -114,6 +114,28 @@ What the misses show:
 - **Figures need OCR.** As expected, both `figure` questions fail on the text layer alone.
 - **One question is mislabelled.** `kw-pl-116-283` asks "Which law directed NIST…" without the identifier, so it behaves as a paraphrase question.
 
+### Answer baseline (December 2026)
+
+Answering model `groq/openai/gpt-oss-20b`, grader `groq/openai/gpt-oss-120b`, top 5 chunks, same retrieval settings as above. One run, 23 questions, about 3 minutes.
+
+| Type | Questions | Graded correct |
+|---|---|---|
+| `keyword` | 7 | 6/7 |
+| `definition` | 2 | 2/2 |
+| `paraphrase` | 7 | 7/7 |
+| `list` | 2 | 2/2 |
+| `multi-hop` | 1 | 1/1 |
+| `figure` | 2 | 0/2 |
+| `unanswerable` | 2 | 1/2 |
+| **All** | **23** | **19/23 (0.83 ± 0.08)** |
+
+What the per-question answers show:
+
+- **The model never invented an answer.** Whenever the context lacked the answer, it said so: both `figure` questions, `kw-tevv` (whose evidence wasn't retrieved) and both `unanswerable` questions.
+- **Exact-evidence recall undercounts.** `kw-pl-116-283` and `para-cross-cutting` were answered correctly without their evidence chunk in the top 5, because other retrieved chunks restate the same fact.
+- **One grade is a grader false negative.** For `neg-penalties` the model said it lacked the information, which is the desired behaviour, but the reference answer also says the framework is voluntary, so the grader marked the refusal incorrect.
+- **One grade looks lenient.** For `def-risk` the model paraphrased risk as potential negative impact characterised by probability and impact rather than giving the document's "composite measure" definition, and the grader still marked it correct.
+
 ## Smoke test
 
 `hello_eval.py` runs retrieval on a three-document toy corpus to check the Inspect wiring:
