@@ -108,25 +108,39 @@ async def ingest_pdf(
         description="Document id; defaults to uploaded filename (stem).",
     ),
 ) -> IngestPdfResponse:
-    from app.services.document_extract import extract_pdf_bytes
+    from app.services.document_extract import PdfExtractionError, extract_pdf_bytes
 
+    name = file.filename or "document.pdf"
     if not _is_pdf_name(file.filename):
         if file.content_type not in ("application/pdf", "application/x-pdf"):
             raise HTTPException(
                 status_code=400,
-                detail="File must be a .pdf (or content-type application/pdf).",
+                detail=f"{name} is not a PDF. Only .pdf files can be uploaded.",
             )
     data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail=f"{name} is empty.")
     max_b = int(settings.pdf_max_size_mb * 1024 * 1024)
     if len(data) > max_b:
         raise HTTPException(
             status_code=413,
-            detail=f"PDF larger than {settings.pdf_max_size_mb} MB limit.",
+            detail=(
+                f"{name} is {len(data) / (1024 * 1024):.1f} MB; "
+                f"the upload limit is {settings.pdf_max_size_mb:g} MB."
+            ),
         )
-    name = file.filename or "document.pdf"
+    # The PDF header must appear within the first 1024 bytes (PDF 1.7, 7.5.2).
+    if b"%PDF-" not in data[:1024]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{name} is not a valid PDF, even though it has a .pdf name.",
+        )
     d_id = doc_id or (name.rsplit(".", 1)[0] if "." in name else name)
 
-    extracted = extract_pdf_bytes(data, name, settings)
+    try:
+        extracted = extract_pdf_bytes(data, name, settings)
+    except PdfExtractionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     document = IngestDocument(
         doc_id=d_id,
         text=extracted.text,
