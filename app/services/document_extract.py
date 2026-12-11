@@ -25,6 +25,13 @@ except ImportError:  # pragma: no cover
     pytesseract = None  # type: ignore[misc, assignment]
 
 
+class PdfExtractionError(ValueError):
+    """The upload is not a PDF we can read, or yields no text to index.
+
+    The message is shown to the user as-is, so it names the file and the cause.
+    """
+
+
 @dataclass
 class ExtractionStats:
     page_count: int = 0
@@ -141,6 +148,19 @@ def _normalize_body_text(text: str) -> str:
     return t
 
 
+def _no_text_message(file_name: str, settings: Settings, ocr_failed: bool) -> str:
+    """Explain why a PDF produced no text, so the user knows what to fix."""
+    base = f"No text could be extracted from {file_name}"
+    if not settings.pdf_ocr_enabled:
+        return f"{base}. It looks like a scanned PDF, and OCR is turned off on this server."
+    if pytesseract is None or ocr_failed:
+        return (
+            f"{base}. It looks like a scanned PDF, and OCR failed: "
+            "Tesseract may not be installed on this server."
+        )
+    return f"{base}, even with OCR. The pages may be blank or the scan too unclear to read."
+
+
 def extract_pdf_bytes(
     pdf_bytes: bytes,
     file_name: str,
@@ -151,10 +171,23 @@ def extract_pdf_bytes(
     Per-page: native text, detected tables, optional full-page OCR, image OCR.
     """
     stats = ExtractionStats()
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     try:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    except Exception as exc:
+        raise PdfExtractionError(
+            f"Could not read {file_name}: the file is damaged or not a valid PDF."
+        ) from exc
+    try:
+        if doc.needs_pass:
+            raise PdfExtractionError(
+                f"{file_name} is password-protected. Remove the password and upload it again."
+            )
+        if doc.page_count == 0:
+            raise PdfExtractionError(f"{file_name} has no pages.")
         stats.page_count = doc.page_count
         parts: list[str] = []
+        any_content = False
+        ocr_failed = False
         for page in doc:
             pnum = page.number + 1
             header = f"\n\n## Page {pnum}\n\n"
@@ -177,7 +210,8 @@ def extract_pdf_bytes(
             use_ocr = False
             if settings.pdf_ocr_enabled and pytesseract is not None:
                 if len(body) < settings.pdf_ocr_min_text_chars or not body:
-                    ocr_text, _ok = _page_ocr(page, settings)
+                    ocr_text, ok = _page_ocr(page, settings)
+                    ocr_failed = ocr_failed or not ok
                     if ocr_text and len(ocr_text) > len(body):
                         body = _normalize_body_text(ocr_text)
                         use_ocr = True
@@ -187,7 +221,8 @@ def extract_pdf_bytes(
                 page_parts.append("### Text\n" + body + "\n")
                 page_has_content = True
             elif not use_ocr and not table_strs and settings.pdf_ocr_enabled and pytesseract:
-                ocr_text, _ok = _page_ocr(page, settings)
+                ocr_text, ok = _page_ocr(page, settings)
+                ocr_failed = ocr_failed or not ok
                 if ocr_text:
                     page_parts.append("### Text (OCR)\n" + ocr_text + "\n")
                     page_has_content = True
@@ -207,8 +242,11 @@ def extract_pdf_bytes(
 
             if not page_has_content:
                 page_parts.append("_(no extractable text on this page)_\n")
+            any_content = any_content or page_has_content
             parts.append("".join(page_parts))
 
+        if not any_content:
+            raise PdfExtractionError(_no_text_message(file_name, settings, ocr_failed))
         full = "".join(parts).strip()
     finally:
         doc.close()
