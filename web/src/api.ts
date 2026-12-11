@@ -114,16 +114,24 @@ export async function ingestPdf(file: File, docId?: string): Promise<IngestPdfRe
   const fd = new FormData()
   fd.append('file', file)
   if (docId?.trim()) fd.append('doc_id', docId.trim())
-  const res = await fetch(apiUrl('/ingest/pdf'), { method: 'POST', body: fd })
+  let res: Response
+  try {
+    res = await fetch(apiUrl('/ingest/pdf'), { method: 'POST', body: fd })
+  } catch {
+    throw new Error(`Could not reach the API to upload ${file.name}. Check the API URL and try again.`)
+  }
   const text = await res.text()
   if (!res.ok) {
-    let detail = text
+    let detail: unknown
     try {
-      detail = JSON.parse(text).detail ?? text
+      detail = JSON.parse(text).detail
     } catch {
-      /* keep */
+      /* not JSON, e.g. an HTML error page from a proxy */
     }
-    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+    if (typeof detail === 'string') throw new Error(detail)
+    if (detail) throw new Error(JSON.stringify(detail))
+    if (res.status === 413) throw new Error(`${file.name} is too large for the server to accept.`)
+    throw new Error(`Uploading ${file.name} failed (HTTP ${res.status}).`)
   }
   return JSON.parse(text) as IngestPdfResult
 }
