@@ -118,8 +118,9 @@ export default function App() {
   }
 
   const onPdf = async (file: File | null) => {
-    if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
-      setIngestErr('Choose a PDF file.')
+    if (!file) return
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      setIngestErr(`${file.name} is not a PDF. Only .pdf files can be uploaded.`)
       return
     }
     setIngestBusy(true)
@@ -311,12 +312,21 @@ export default function App() {
             accept="application/pdf,.pdf"
             className="file-input"
             id="pdf"
-            onChange={(e) => void onPdf(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              void onPdf(e.target.files?.[0] ?? null)
+              // Let the same file be picked again after fixing an error.
+              e.target.value = ''
+            }}
           />
           <label htmlFor="pdf" className="drop-label">
             {ingestBusy ? 'Indexing…' : 'Drop a PDF here or click to choose'}
           </label>
         </div>
+        {ingestErr && (
+          <p className="err" role="alert">
+            {ingestErr}
+          </p>
+        )}
         <div className="ingest-actions">
           <button
             type="button"
@@ -327,7 +337,6 @@ export default function App() {
             {clearBusy ? 'Clearing…' : 'Clear entire index'}
           </button>
         </div>
-        {ingestErr && <p className="err">{ingestErr}</p>}
         {corpus && (
           <div className="corpus-panel">
             <h3 className="h3">Documents in memory</h3>

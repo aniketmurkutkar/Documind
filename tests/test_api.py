@@ -224,6 +224,79 @@ def test_ingest_pdf_rejects_non_pdf_upload(client):
     )
 
     assert resp.status_code == 400
+    assert resp.json()["detail"] == "notes.txt is not a PDF. Only .pdf files can be uploaded."
+
+
+def _upload(client: TestClient, data: bytes, name: str = "scan.pdf"):
+    return client.post("/ingest/pdf", files={"file": (name, data, "application/pdf")})
+
+
+def test_ingest_pdf_rejects_empty_file(client):
+    resp = _upload(client, b"")
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "scan.pdf is empty."
+
+
+def test_ingest_pdf_rejects_file_over_size_limit(client, monkeypatch):
+    settings = _test_settings()
+    settings.pdf_max_size_mb = 0.001  # ~1 KB
+    _reset_app(monkeypatch, settings)
+
+    resp = _upload(client, b"%PDF-1.7\n" + b"0" * 4096)
+
+    assert resp.status_code == 413
+    assert resp.json()["detail"] == "scan.pdf is 0.0 MB; the upload limit is 0.001 MB."
+
+
+def test_ingest_pdf_rejects_non_pdf_bytes_with_pdf_name(client):
+    resp = _upload(client, b"PK\x03\x04 this is really a zip file")
+
+    assert resp.status_code == 400
+    assert "scan.pdf is not a valid PDF" in resp.json()["detail"]
+
+
+def test_ingest_pdf_rejects_damaged_pdf(client):
+    resp = _upload(client, b"%PDF-1.7\n" + b"\x00garbage" * 50)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        "Could not read scan.pdf: the file is damaged or not a valid PDF."
+    )
+
+
+def test_ingest_pdf_rejects_password_protected_pdf(client):
+    doc = fitz.open()
+    try:
+        doc.new_page().insert_text((72, 72), "Secret quarterly numbers.")
+        pdf = doc.tobytes(
+            encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="user", owner_pw="owner"
+        )
+    finally:
+        doc.close()
+
+    resp = _upload(client, pdf)
+
+    assert resp.status_code == 422
+    assert "scan.pdf is password-protected" in resp.json()["detail"]
+
+
+def test_ingest_pdf_without_text_explains_ocr_is_off(client):
+    doc = fitz.open()
+    try:
+        doc.new_page()  # no text layer, like a scanned page
+        pdf = doc.tobytes()
+    finally:
+        doc.close()
+
+    resp = _upload(client, pdf)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        "No text could be extracted from scan.pdf. "
+        "It looks like a scanned PDF, and OCR is turned off on this server."
+    )
+    assert client.get("/index/documents").json()["documents"] == []
 
 
 def test_index_survives_restart_when_index_dir_is_set(client, monkeypatch, tmp_path):
