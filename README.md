@@ -1,19 +1,56 @@
-# Documind — Multimodal RAG Starter
+# Documind — Hybrid-retrieval Q&A over technical documents
 
 [![CI](https://github.com/aniketmurkutkar/Documind/actions/workflows/ci.yml/badge.svg)](https://github.com/aniketmurkutkar/Documind/actions/workflows/ci.yml)
 
-Technical-document Q&A with a React UI and FastAPI backend:
+Documind answers questions about your PDFs and text documents with cited sources. It is a retrieval-augmented generation (RAG) service: a FastAPI backend that ingests, chunks and indexes documents, then retrieves the most relevant passages with dense + keyword (BM25) search and has an LLM answer from them. A React UI talks to it.
 
-- Chunking for long documents
 - **PDF multimodal ingest**: text, PyMuPDF tables → Markdown, embedded images + optional Tesseract OCR
+- Sentence-aware chunking with overlap for long documents
 - Dense embeddings with `BAAI/bge-m3` (downloaded on first API start)
-- Hybrid retrieval (`FAISS` + `BM25`)
-- FastAPI API with prompt caching (in-memory index; no auth)
+- Hybrid retrieval (`FAISS` + `BM25`) with a tunable dense/keyword weight
+- Fast/deep model routing by question type, answer caching, and streaming answers over SSE
+- Answers cite their source document and PDF page
+- Index saved to disk and reloaded on restart (no auth)
 - React UI with optional bring-your-own LLM key
 
-The vector index lives in process memory and resets when the API stops.
-
 **OCR (optional):** install [Tesseract](https://github.com/tesseract-ocr/tesseract) on the API host, or set `PDF_OCR_ENABLED=false` (text and tables from PDFs still work).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Ingest["Ingest: POST /ingest, /ingest/pdf"]
+        A[PDF or JSON document] --> B["Extract<br/>text, tables, image OCR"]
+        B --> C["Chunk<br/>chunk_size / chunk_overlap"]
+        C --> D["Embed chunks<br/>BAAI/bge-m3"]
+        D --> E[(FAISS vectors)]
+        C --> F[(BM25 index)]
+        E -. saved to .-> P[(INDEX_DIR)]
+    end
+    subgraph Query["Query: POST /query, /query/stream"]
+        Q[Question] --> QE[Embed query]
+        QE --> H["Hybrid retrieve<br/>dense top-N ∪ BM25 top-N,<br/>min-max normalized,<br/>alpha·dense + (1−alpha)·BM25"]
+        Q --> H
+        E --> H
+        F --> H
+        H --> K["Top-k chunks<br/>numbered citations"]
+        K --> R{"Route<br/>fast / deep"}
+        R --> L["LLM<br/>(answer cache)"]
+        L --> O["Answer + sources + timings"]
+    end
+```
+
+| Stage | Code | Key settings |
+| --- | --- | --- |
+| Extract | `app/services/document_extract.py` | `PDF_OCR_ENABLED` |
+| Chunk | `app/services/chunking.py` | `CHUNK_SIZE` (1200), `CHUNK_OVERLAP` (150) |
+| Embed | `app/services/embeddings.py` | `EMBEDDING_MODEL`, `VECTOR_DIM` |
+| Store (dense) | `app/services/vector_store.py` | `INDEX_DIR` |
+| Hybrid retrieve | `app/services/retriever.py` | `HYBRID_ALPHA` (0.7), `TOP_K` (5) |
+| Route + generate | `app/services/llm.py` | `FAST_MODEL`, `DEEP_MODEL`, `PROMPT_CACHE_*` |
+| Orchestration | `app/services/pipeline.py`, `app/main.py` | — |
+
+The BM25 index is rebuilt from the stored chunks after every ingest and on startup, so only the dense vectors and chunk records are written to disk.
 
 
 ## 1) Local setup
@@ -82,7 +119,13 @@ The index (vectors + chunk records) is saved to `INDEX_DIR` (default `data/index
 - `LLM_API_KEY=<your xAI API key>`
 - `OPENAI_MODEL=<exact model id from the xAI console>`
 
-## 3) Projected next milestones
+## 3) Results
+
+**Retrieval quality: not measured yet.** No quality numbers are published until there is a labeled question set ([#12](https://github.com/aniketmurkutkar/Documind/issues/12)) and an evaluation harness reporting recall@k, MRR and answer grounding ([#13](https://github.com/aniketmurkutkar/Documind/issues/13)). This section will link to the harness output, and the `HYBRID_ALPHA` / `CHUNK_SIZE` defaults above will be tuned against it ([#15](https://github.com/aniketmurkutkar/Documind/issues/15)).
+
+**Latency: measured per request.** Every `/query` response carries a `timings` object (`embed_ms`, `retrieve_ms`, `generate_ms`, `total_ms`; `generate_ms` is null for retrieve-only queries), and the API logs one JSON line per query on the `documind.request` logger with the same timings plus route, model, cache hit and hit count. The log never includes API keys, query text or document text. To collect latency numbers for your own documents, run your queries and aggregate those log lines.
+
+## 4) Projected next milestones
 
 1. Reranker on top of hybrid retrieval.
 2. Tracing / eval.
