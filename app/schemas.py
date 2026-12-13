@@ -61,6 +61,16 @@ class RetrievedChunk(BaseModel):
     page: int | None = Field(default=None, description="1-based PDF page the chunk came from.")
 
 
+class QueryTimings(BaseModel):
+    embed_ms: float = Field(..., description="Embedding the query, in milliseconds.")
+    retrieve_ms: float = Field(..., description="Hybrid dense + BM25 search, in milliseconds.")
+    generate_ms: float | None = Field(
+        default=None,
+        description="LLM answer (cache hits included); null when generation was skipped.",
+    )
+    total_ms: float = Field(..., description="Whole /query handler, in milliseconds.")
+
+
 class QueryResponse(BaseModel):
     answer: str
     cached: bool = False
@@ -70,6 +80,7 @@ class QueryResponse(BaseModel):
         description="Model that produced the answer; null when no model answered.",
     )
     retrieved_context: list[RetrievedChunk]
+    timings: QueryTimings
 
 
 class IndexedDocumentInfo(BaseModel):
