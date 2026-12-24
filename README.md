@@ -121,7 +121,7 @@ The index (vectors + chunk records) is saved to `INDEX_DIR` (default `data/index
 
 ## 3) Results
 
-**Retrieval quality: not measured yet.** No quality numbers are published until there is a labeled question set ([#12](https://github.com/aniketmurkutkar/Documind/issues/12)) and an evaluation harness reporting recall@k, MRR and answer grounding ([#13](https://github.com/aniketmurkutkar/Documind/issues/13)). This section will link to the harness output, and the `HYBRID_ALPHA` / `CHUNK_SIZE` defaults above will be tuned against it ([#15](https://github.com/aniketmurkutkar/Documind/issues/15)).
+**Retrieval quality: not measured yet.** There is a labeled set of 20 questions in [`eval/`](eval/README.md), but no quality numbers are published until there is an evaluation harness reporting recall@k, MRR and answer grounding ([#13](https://github.com/aniketmurkutkar/Documind/issues/13)). This section will link to the harness output, and the `HYBRID_ALPHA` / `CHUNK_SIZE` defaults above will be tuned against it ([#15](https://github.com/aniketmurkutkar/Documind/issues/15)).
 
 **Latency: measured per request.** Every `/query` response carries a `timings` object (`embed_ms`, `retrieve_ms`, `generate_ms`, `total_ms`; `generate_ms` is null for retrieve-only queries), and the API logs one JSON line per query on the `documind.request` logger with the same timings plus route, model, cache hit and hit count. The log never includes API keys, query text or document text. To collect latency numbers for your own documents, run your queries and aggregate those log lines.
 
