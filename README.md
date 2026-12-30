@@ -13,7 +13,7 @@ Documind answers questions about your PDFs and text documents with cited sources
 - Index saved to disk and reloaded on restart (no auth)
 - React UI with optional bring-your-own LLM key
 
-**OCR (optional):** install [Tesseract](https://github.com/tesseract-ocr/tesseract) on the API host, or set `PDF_OCR_ENABLED=false` (text and tables from PDFs still work).
+
 
 ## Architecture
 
